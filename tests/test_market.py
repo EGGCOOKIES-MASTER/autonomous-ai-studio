@@ -71,6 +71,25 @@ class CollectorTests(unittest.TestCase):
         self.pause(86400)
         self.assertEqual(self.run_collector(lambda _: CSV)[0]["status"], "collected")
 
+    def test_api_outage_switches_after_three_retries(self):
+        calls = []
+
+        def get(url):
+            calls.append(url)
+            if "rowatcher.com" in url:
+                raise HTTPError(url, 503, "unavailable", Message(), io.BytesIO())
+            return JSON
+
+        result = self.run_collector(get, fallback=True)[0]
+        self.assertEqual([url.split("/")[2] for url in calls],
+                         ["rowatcher.com"] * 4 + ["games.roblox.com"])
+        self.assertEqual(result["attempts"], [
+            {"source": "rowatcher", "status": "http_503"},
+            {"source": "roblox", "status": "ok"},
+        ])
+        self.assertEqual((result["status"], result["inserted"]), ("snapshot_fallback", 1))
+        self.assertEqual([row[:2] for row in self.rows()], [("roblox", "live_snapshot")])
+
     def test_three_retries_then_cache(self):
         self.run_collector(lambda _: CSV)
         calls = []
